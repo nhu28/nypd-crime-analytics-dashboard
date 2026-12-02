@@ -1,0 +1,163 @@
+##! experimental.givens
+##" NYPD Crime Complaints Analysis Dashboard
+given:
+  # label="Borough" control=select suggest { query=borough_suggest dimension=borough }
+  BOROUGH_FILTER :: filter<string> is f''
+
+  # label="Crime Severity" control=multiselect suggest { query=severity_suggest dimension=severity }
+  SEVERITY_FILTER :: filter<string> is f''
+
+  # label="Complaint Date"
+  COMPLAINT_DATE_FILTER :: filter<date> is f''
+
+  # label="Offense" suggest { query=offense_suggest dimension=offense }
+  OFFENSE_FILTER :: filter<string> is f''
+
+#" Historical NYPD crime complaint records from NYC Open Data.
+source: complaints_raw is duckdb.table(
+  'https://huggingface.co/datasets/ehong/nypd_complaint_data_historic_ds/resolve/refs%2Fconvert%2Fparquet/default/train/0000.parquet'
+)
+#" NYPD complaint data with reusable measures for complaint volume and offense severity.
+source: complaints_measures is complaints_raw extend {
+
+  measure:
+
+    #" Total number of recorded complaints.
+    complaint_count is count()
+
+    #" Number of complaints classified as felonies.
+    felony_count is count() {
+      where: LAW_CAT_CD = 'FELONY'
+    }
+
+    #" Number of complaints classified as violations.
+    violation_count is count() {
+      where: LAW_CAT_CD = 'VIOLATION'
+    }
+
+    #" Number of complaints classified as misdemeanors.
+    misdemeanor_count is count() {
+      where: LAW_CAT_CD = 'MISDEMEANOR'
+    }
+
+    #" Proportion of all complaints classified as felonies.
+    # percent
+    pct_felony is felony_count / complaint_count
+}
+#" NYPD complaint data with standardized field names and reusable severity dimensions.
+source: complaints_dimensions is complaints_measures extend {
+
+  rename:
+    borough_raw is BORO_NM
+    offense is OFNS_DESC
+    complaint_id is CMPLNT_NUM
+
+  primary_key: complaint_id
+
+  dimension:
+
+    #" Normalized borough name; missing or '(null)' values are labeled 'Unknown'.
+    borough is
+      pick 'Unknown' when borough_raw is null
+        or borough_raw = ''
+        or borough_raw = '(null)'
+      else borough_raw
+
+    #" Occurrence date of the complaint parsed from CMPLNT_FR_DT (MM/DD/YYYY).
+    complaint_date is try_strptime!date(CMPLNT_FR_DT, '%m/%d/%Y')
+
+    #" Original legal classification of the reported offense.
+    severity is LAW_CAT_CD
+
+    #" True when a complaint is classified as a felony.
+    is_felony is severity = 'FELONY'
+
+    #" True when a complaint is classified as a misdemeanor.
+    is_misdemeanor is severity = 'MISDEMEANOR'
+
+    #" Felonies are Serious; misdemeanors and violations are Less Serious; all other values are Other or Unknown.
+    severity_group is
+      pick 'Serious' when severity = 'FELONY'
+      pick 'Less Serious' when severity = 'MISDEMEANOR'
+        or severity = 'VIOLATION'
+      else 'Other or Unknown'
+}
+#" Complaint model with measures that reuse Boolean dimensions.
+source: complaints_model is complaints_dimensions extend {
+
+  measure:
+
+    #" Counts felony complaints using the reusable is_felony dimension.
+    felony_count_refactored is count() {
+      where: is_felony
+    }
+
+    #" Proportion of complaints classified as felonies using the refactored measure.
+    # percent
+    pct_felony_refactored is
+      felony_count_refactored / complaint_count
+}
+
+#" A reusable semantic model for NYPD complaint analysis.
+source: complaints_views is complaints_model extend {
+    where: borough ~ $BOROUGH_FILTER
+    where: severity ~ $SEVERITY_FILTER
+    where: complaint_date ~ $COMPLAINT_DATE_FILTER
+    where: offense ~ $OFFENSE_FILTER
+
+  #" Shows the total number of complaints by borough.
+  # bar_chart
+  view: by_borough is {
+    group_by: borough
+    aggregate: complaint_count
+    order_by: complaint_count desc
+  }
+
+  #" Shows the distribution of complaints by severity group.
+  # bar_chart
+  view: by_severity is {
+    group_by: severity_group
+    aggregate: complaint_count
+    order_by: complaint_count desc
+  }
+
+  #" Identifies the ten most frequently reported offense types.
+  # bar_chart
+  view: top_offenses is {
+    group_by: offense
+    aggregate: complaint_count
+    order_by: complaint_count desc
+    limit: 10
+  }
+
+  #" Compares the proportion of felony complaints across boroughs.
+  # bar_chart
+  view: felony_by_borough is {
+    group_by: borough
+    aggregate: pct_felony_refactored
+    order_by: pct_felony_refactored desc
+  }
+
+}
+query: borough_suggest is complaints_model -> {
+  group_by: borough
+  aggregate: complaint_count
+  order_by: borough
+}
+
+query: severity_suggest is complaints_model -> {
+  where: severity is not null
+  group_by: severity
+  aggregate: complaint_count
+  order_by: severity
+}
+
+query: offense_suggest is complaints_model -> {
+  where:
+    offense is not null,
+    borough ~ $BOROUGH_FILTER
+  group_by: offense
+  aggregate: complaint_count
+  order_by: complaint_count desc
+  limit: 500
+}

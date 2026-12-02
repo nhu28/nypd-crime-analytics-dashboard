@@ -1,0 +1,24 @@
+
+##! experimental.givens
+import "../index.malloy"
+
+#" Explore reported crime complaints across New York City by borough, severity, date, and offense.
+# artifact { title="NYPD Crime Complaints Dashboard" } dashboard { columns=12 }
+query: overview is complaints_views -> {
+
+  # colspan=3
+  aggregate:
+    total_complaints is complaint_count
+    felony_complaints is felony_count
+    misdemeanor_complaints is misdemeanor_count
+    # percent
+    felony_rate is pct_felony_refactored
+
+  # colspan=6
+  nest:
+    # break
+    complaints_by_borough is by_borough
+    crime_severity_distribution is by_severity
+    top_10_reported_offenses is top_offenses
+    felony_rate_by_borough is felony_by_borough
+}
