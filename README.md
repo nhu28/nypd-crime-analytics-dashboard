@@ -3,6 +3,9 @@
 ## Project Overview
 
 This interactive dashboard explores historical NYPD crime complaints across New York City. It allows users to analyze complaint volume, crime severity, offense types, and geographic differences across boroughs.
+## Live Interactive Dashboard
+
+[Access the NYPD Crime Complaints Dashboard](https://nhu28.github.io/nypd-crime-analytics-dashboard/)
 
 ## Data Source
 
